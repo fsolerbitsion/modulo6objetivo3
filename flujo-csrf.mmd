@@ -1,0 +1,28 @@
+%% Flujo del ataque CSRF contra app.bitsion.example / api.bitsion.example
+%% 🍪 = la cookie viaja   ⛔ = la cookie NO viaja
+sequenceDiagram
+    autonumber
+    participant V as Víctima (navegador)
+    participant A as Sitio atacante<br/>https://premios-gratis.example
+    participant S as SPA React<br/>https://app.bitsion.example
+    participant P as API<br/>https://api.bitsion.example
+
+    Note over V,P: FASE 1 - Uso legítimo (la víctima inicia sesión)
+    V->>S: GET / (descarga la SPA)
+    S-->>V: index.html + bundle JS de React
+    V->>P: POST /api/login (fetch con credentials include)<br/>⛔ sin cookie de sesión todavía
+    P-->>V: 200 OK + Set-Cookie: .Bitsion.Session=CfDJ8...<br/>Path=/ Secure HttpOnly (SIN SameSite)
+    Note over V: El navegador guarda la cookie asociada a api.bitsion.example.<br/>HttpOnly impide leerla con JS, pero NO impide que se envíe.
+    V->>P: POST /api/payments (pago legítimo desde la SPA)<br/>Origin: https://app.bitsion.example<br/>🍪 .Bitsion.Session viaja (same-site)
+    P-->>V: 200 OK
+
+    Note over V,P: FASE 2 - El ataque (la sesión sigue abierta)
+    V->>A: GET /premio (link de mail, aviso, WhatsApp...)<br/>⛔ .Bitsion.Session NO viaja (otro host)
+    A-->>V: HTML con form oculto + iframe invisible + JS de auto-submit
+    Note over V: El JS del atacante se ejecuta EN el navegador de la víctima.<br/>La página muestra un señuelo y el form se envía solo.
+    V->>P: POST /api/payments (Content-Type: application/x-www-form-urlencoded)<br/>to=CBU_ATACANTE&amount=250000<br/>Origin: https://premios-gratis.example<br/>🍪 .Bitsion.Session VIAJA (el navegador la agrega solo)<br/>⛔ ningún token anti-CSRF (no existe)<br/>⛔ sin preflight CORS (es una petición simple)
+    Note over P: Cookie válida = usuario autenticado.<br/>No valida Origin ni token. Ejecuta la transferencia.
+    P->>P: Debita 250000 a la víctima y acredita al CBU del atacante
+    P-->>V: 200 OK (cargado en el iframe invisible)
+    Note over V,A: El atacante NO puede leer la respuesta (Same-Origin Policy)<br/>ni la cookie. Tampoco lo necesita: el daño ya está hecho.
+    Note over S: La SPA NO participa del ataque:<br/>el atacante habla directo con la API.
